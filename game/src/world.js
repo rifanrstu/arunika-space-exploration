@@ -1,6 +1,6 @@
 // State dunia ARUNIKA: posisi kapal, fisika, scan, mining, badai surya dan misi.
 
-import { ASTEROID_COUNT, BELT, PLANETS, SITES, STAR, STATION, TUNING, WORLD_WIDTH, WORLD_HEIGHT, LOG_STARTERS } from './config.js';
+import { ASTEROID_COUNT, BELT, MISSION_TARGETS, PLANETS, SITES, STAR, STATION, TUNING, WORLD_WIDTH, WORLD_HEIGHT, LOG_STARTERS } from './config.js';
 
 function mulberry(seed) {
   let a = seed >>> 0;
@@ -43,8 +43,13 @@ export function createWorld(seed = 20261205) {
     status: 'briefing',
     ship: { x: STATION.x + 90, y: STATION.y + 60, vx: 0, vy: 0, angle: -0.6, thrusting: false },
     fuel: TUNING.fuelStart,
+    hull: TUNING.hullStart,
     titanium: 0,
     helium: 0,
+    crystals: 0,
+    scoreLive: 0,
+    popups: [],
+    particles: [],
     scanned: [],
     log: [...LOG_STARTERS],
     asteroids,
@@ -84,6 +89,40 @@ export function nearestAsteroid(world) {
 function addLog(world, line) {
   world.log.push(line);
   if (world.log.length > 7) world.log.shift();
+}
+
+/** Target misi aktif berikutnya (yang pertama belum ter-scan dari daftar berurutan). */
+export function currentTarget(world) {
+  for (const id of MISSION_TARGETS) {
+    if (!world.scanned.includes(id)) {
+      const site = SITES.find((s) => s.id === id);
+      return { site, pos: sitePosition(site, world.time) };
+    }
+  }
+  return null;
+}
+
+export function allTargetsScanned(world) {
+  return MISSION_TARGETS.every((id) => world.scanned.includes(id));
+}
+
+function addPopup(world, x, y, text, color = '#7ee787') {
+  world.popups.push({ x, y, text, color, life: 1.6 });
+}
+
+function burstParticles(world, x, y, color, count = 16) {
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2 + world.time;
+    const speed = 40 + (i % 5) * 22;
+    world.particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 0.9,
+      size: 2 + (i % 4),
+      color,
+    });
+  }
 }
 
 export function stepWorld(world, input, dt) {
@@ -137,6 +176,7 @@ export function stepWorld(world, input, dt) {
   } else {
     storm.left -= dt;
     world.fuel -= TUNING.fuelStormPerSec * dt;
+    world.hull = Math.max(0, world.hull - TUNING.hullStormPerSec * dt);
     ship.vx += (Math.sin(world.time * 3.1) * 26) * dt;
     ship.vy += (Math.cos(world.time * 2.7) * 26) * dt;
     if (storm.left <= 0) {
@@ -144,6 +184,9 @@ export function stepWorld(world, input, dt) {
       storm.timer = TUNING.stormEverySec;
       addLog(world, 'Badai surya reda — sistem kembali normal');
     }
+  }
+  if (!storm.active && world.hull < TUNING.hullStart) {
+    world.hull = Math.min(TUNING.hullStart, world.hull + TUNING.hullRegenPerSec * dt);
   }
 
   // Gesekan ringan + gerak.
@@ -172,6 +215,12 @@ export function stepWorld(world, input, dt) {
         world.scanProgress = 0;
         world.helium += 6 + world.scanned.length * 2;
         world.titanium += 4;
+        world.crystals += 2;
+        const isTarget = MISSION_TARGETS.includes(site.site.id);
+        const gained = isTarget ? TUNING.scorePerTarget : TUNING.scorePerSite;
+        world.scoreLive += gained;
+        addPopup(world, site.pos.x, site.pos.y - 30, `+${gained} SCAN`, isTarget ? '#ffd166' : '#7ee787');
+        burstParticles(world, site.pos.x, site.pos.y, isTarget ? '#ffd166' : '#2fd4c4');
         addLog(world, site.site.find);
         world.message = `DITEMUKAN: ${site.site.name}`;
         world.messageTimer = 2.5;
@@ -183,6 +232,10 @@ export function stepWorld(world, input, dt) {
         rock.rock.mined = true;
         world.scanProgress = 0;
         world.titanium += 9;
+        world.crystals += 3;
+        world.scoreLive += 9 * TUNING.scorePerTitanium;
+        addPopup(world, rock.rock.x, rock.rock.y - 26, `+${9 * TUNING.scorePerTitanium} TITANIUM`, '#e8e8e8');
+        burstParticles(world, rock.rock.x, rock.rock.y, '#ffd166', 20);
         addLog(world, `Asteroid ditambang — titanium +9 (total ${world.titanium})`);
         world.message = 'TITANIUM +9';
         world.messageTimer = 1.8;
@@ -196,12 +249,27 @@ export function stepWorld(world, input, dt) {
 
   if (world.messageTimer > 0) world.messageTimer -= dt;
 
-  // Kembali ke pangkalan dengan 4+ situs = misi selesai. Bahan bakar habis = kalah.
+  // Popup skor melayang naik lalu hilang; partikel kristal beterbangan lalu redup.
+  for (const popup of world.popups) {
+    popup.life -= dt;
+    popup.y -= 34 * dt;
+  }
+  world.popups = world.popups.filter((p) => p.life > 0);
+  for (const dot of world.particles) {
+    dot.life -= dt;
+    dot.x += dot.vx * dt;
+    dot.y += dot.vy * dt;
+    dot.vx *= (1 - 1.4 * dt);
+    dot.vy *= (1 - 1.4 * dt);
+  }
+  world.particles = world.particles.filter((p) => p.life > 0);
+
+  // Kembali ke pangkalan dengan 3 target misi ter-scan = misi selesai. Bahan bakar habis = kalah.
   const homeDist = Math.hypot(ship.x - STATION.x, ship.y - STATION.y);
   const speed = Math.hypot(ship.vx, ship.vy);
-  if (world.scanned.length >= TUNING.sitesToWin && homeDist < 110 && speed < 90) {
+  if (allTargetsScanned(world) && homeDist < 110 && speed < 90) {
     world.status = 'won';
-    world.score = Math.round(world.fuel * 10 + world.titanium * 15 + world.helium * 20 + world.scanned.length * 250);
+    world.score = world.scoreLive + Math.round(world.fuel * 10) + Math.round(world.hull * 2);
     addLog(world, `MISI SELESAI — kembali ke Pangkalan Fajar, skor ${world.score}`);
   }
   if (world.fuel <= 0) {
@@ -212,8 +280,10 @@ export function stepWorld(world, input, dt) {
 }
 
 export function missionObjective(world) {
-  if (world.scanned.length >= TUNING.sitesToWin) {
-    return 'KEMBALI KE PANGKALAN FAJAR — misi hampir selesai';
+  const target = currentTarget(world);
+  if (!target) {
+    return 'SEMUA TARGET TER-SCAN — KEMBALI KE PANGKALAN FAJAR';
   }
-  return `SCAN ${TUNING.sitesToWin - world.scanned.length} SITUS LAGI, LALU PULANG`;
+  const done = MISSION_TARGETS.filter((id) => world.scanned.includes(id)).length;
+  return `TARGET ${done + 1}/3: SCAN ${target.site.name.toUpperCase()}`;
 }

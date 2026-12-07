@@ -28,6 +28,10 @@ export const SITES = [
 export const ASTEROID_COUNT = 46;
 export const BELT = { cx: 2100, cy: 1400, inner: 740, outer: 800 };
 
+// Tiga target misi berurutan: ekspedisi terasa seperti perjalanan, bukan satu pemberhentian.
+// Situs lain tetap bisa di-scan untuk poin bonus.
+export const MISSION_TARGETS = ['monolit', 'reruntuhan', 'stasiun'];
+
 export const TUNING = {
   thrust: 170,
   turnSpeed: 3.4,
@@ -44,6 +48,13 @@ export const TUNING = {
   sitesToWin: 4,
   stormEverySec: 42,
   stormLengthSec: 9,
+  hullStart: 100,
+  hullStormPerSec: 1.6,
+  hullRegenPerSec: 0.8,
+  scorePerSite: 250,
+  scorePerTarget: 400,
+  scorePerTitanium: 15,
+  scorePerHelium: 20,
 };
 
 export const LOG_STARTERS = [

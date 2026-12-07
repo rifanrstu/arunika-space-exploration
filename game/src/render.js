@@ -1,7 +1,7 @@
 // Semua gambar ARUNIKA digambar vektor di canvas: bintang, planet, kapal, HUD, log.
 
-import { PLANETS, SITES, STAR, STATION, TUNING, WORLD_WIDTH, WORLD_HEIGHT } from './config.js';
-import { planetPosition, sitePosition, nearestSite, nearestAsteroid, missionObjective } from './world.js';
+import { MISSION_TARGETS, PLANETS, SITES, STAR, STATION, TUNING, WORLD_WIDTH, WORLD_HEIGHT } from './config.js';
+import { planetPosition, sitePosition, nearestSite, nearestAsteroid, missionObjective, currentTarget } from './world.js';
 
 const VIEW_W = 1280;
 const VIEW_H = 720;
@@ -18,6 +18,32 @@ function makeStars(seed) {
 }
 const STARS = makeStars(99);
 
+// Dua lapis bintang parallax: lapis jauh bergerak lambat, lapis dekat lebih cepat.
+function makeLayer(seed, count) {
+  let a = seed;
+  const layer = [];
+  for (let i = 0; i < count; i++) {
+    a = (a * 1103515245 + 12345) % 2147483648;
+    layer.push({ x: (a / 2147483648) * VIEW_W, y: ((a * 13) % 2147483648) / 2147483648 * VIEW_H, r: 0.7 + ((a % 100) / 100) * 1.5, tw: (a % 90) / 90 });
+  }
+  return layer;
+}
+const FAR_LAYER = makeLayer(7, 110);
+const NEAR_LAYER = makeLayer(31, 70);
+
+function drawParallaxLayer(ctx, cam, layer, factor, time, baseAlpha) {
+  for (const star of layer) {
+    const sx = ((star.x - cam.x * factor) % VIEW_W + VIEW_W) % VIEW_W;
+    const sy = ((star.y - cam.y * factor) % VIEW_H + VIEW_H) % VIEW_H;
+    ctx.globalAlpha = baseAlpha * (0.5 + 0.5 * Math.abs(Math.sin(time * 1.2 + star.tw * 6)));
+    ctx.fillStyle = '#e8f1ff';
+    ctx.beginPath();
+    ctx.arc(sx, sy, star.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
 export function cameraFor(world) {
   const x = Math.max(0, Math.min(WORLD_WIDTH - VIEW_W, world.ship.x - VIEW_W / 2));
   const y = Math.max(0, Math.min(WORLD_HEIGHT - VIEW_H, world.ship.y - VIEW_H / 2));
@@ -31,14 +57,16 @@ function drawBackground(ctx, cam, time) {
   grad.addColorStop(1, '#12082e');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  // Nebula ungu dan teal.
-  for (const [nx, ny, nr, color] of [[500, 300, 420, 'rgba(124,58,237,0.10)'], [3400, 2000, 520, 'rgba(45,212,191,0.08)'], [1800, 2400, 380, 'rgba(224,120,64,0.07)']]) {
+  // Nebula multi-warna: ungu, magenta, teal, biru, jingga.
+  for (const [nx, ny, nr, color] of [[500, 300, 420, 'rgba(124,58,237,0.13)'], [3400, 2000, 520, 'rgba(45,212,191,0.10)'], [1800, 2400, 380, 'rgba(224,120,64,0.09)'], [2900, 600, 460, 'rgba(219,39,119,0.08)'], [900, 2100, 430, 'rgba(59,130,246,0.09)'], [3600, 1200, 340, 'rgba(245,158,11,0.07)']]) {
     const g = ctx.createRadialGradient(nx - cam.x, ny - cam.y, 0, nx - cam.x, ny - cam.y, nr);
     g.addColorStop(0, color);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(nx - cam.x - nr, ny - cam.y - nr, nr * 2, nr * 2);
   }
+  drawParallaxLayer(ctx, cam, FAR_LAYER, 0.22, time, 0.55);
+  drawParallaxLayer(ctx, cam, NEAR_LAYER, 0.5, time, 0.9);
   for (const star of STARS) {
     const sx = star.x - cam.x;
     const sy = star.y - cam.y;
@@ -199,20 +227,20 @@ function drawStation(ctx, cam) {
   ctx.fillText('PANGKALAN FAJAR', sx, sy - STATION.radius - 12);
   ctx.fillStyle = '#9fd8ff';
   ctx.font = '12px system-ui, sans-serif';
-  ctx.fillText('pulang ke sini setelah scan 4 situs', sx, sy + STATION.radius + 20);
+  ctx.fillText('pulang ke sini setelah 3 target misi ter-scan', sx, sy + STATION.radius + 20);
 }
 
 function drawShip(ctx, cam, world) {
   const ship = world.ship;
   const sx = ship.x - cam.x;
   const sy = ship.y - cam.y;
-  // Jejak mesin.
+  // Jejak mesin: titik pijar yang membesar lalu redup di belakang kapal.
   for (const dot of world.trail) {
     if (dot.life <= 0) continue;
-    ctx.globalAlpha = Math.max(0, dot.life) * 0.5;
-    ctx.fillStyle = '#ffb347';
+    ctx.globalAlpha = Math.max(0, dot.life) * 0.65;
+    ctx.fillStyle = dot.life > 0.3 ? '#ffb347' : '#2fd4c4';
     ctx.beginPath();
-    ctx.arc(dot.x - cam.x, dot.y - cam.y, 3, 0, Math.PI * 2);
+    ctx.arc(dot.x - cam.x, dot.y - cam.y, 2 + dot.life * 7, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
@@ -278,6 +306,77 @@ function drawShip(ctx, cam, world) {
   ctx.fillText('KRI ARUNIKA', sx, sy - 30);
 }
 
+function drawParticlesAndPopups(ctx, cam, world) {
+  // Pecahan kristal beterbangan dari scan/mining.
+  for (const dot of world.particles) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, dot.life));
+    ctx.fillStyle = dot.color;
+    ctx.save();
+    ctx.translate(dot.x - cam.x, dot.y - cam.y);
+    ctx.rotate(dot.life * 6);
+    ctx.fillRect(-dot.size / 2, -dot.size / 2, dot.size, dot.size);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  // Popup skor melayang: +400 SCAN, +135 TITANIUM, dst.
+  ctx.textAlign = 'center';
+  for (const popup of world.popups) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, popup.life));
+    ctx.fillStyle = popup.color;
+    ctx.font = 'bold 19px system-ui, sans-serif';
+    ctx.fillText(popup.text, popup.x - cam.x, popup.y - cam.y);
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'left';
+}
+
+function drawTargetGuide(ctx, cam, world) {
+  const target = currentTarget(world);
+  const ship = world.ship;
+  const sx = ship.x - cam.x;
+  const sy = ship.y - cam.y;
+  const dest = target ? target.pos : { x: STATION.x, y: STATION.y };
+  const dx = dest.x - ship.x;
+  const dy = dest.y - ship.y;
+  const dist = Math.round(Math.hypot(dx, dy));
+  const angle = Math.atan2(dy, dx);
+  // Cincin berdenyut di target aktif.
+  const tx = dest.x - cam.x;
+  const ty = dest.y - cam.y;
+  if (tx > -60 && tx < VIEW_W + 60 && ty > -60 && ty < VIEW_H + 60) {
+    const pulse = 20 + 5 * Math.sin(world.time * 5);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(tx, ty, pulse + 14, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(target ? '▼ TARGET MISI' : '▼ PULANG', tx, ty - pulse - 24);
+    ctx.textAlign = 'left';
+  }
+  // Panah penunjuk di sisi kapal + jarak.
+  ctx.save();
+  ctx.translate(sx + Math.cos(angle) * 58, sy + Math.sin(angle) * 58);
+  ctx.rotate(angle);
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.moveTo(13, 0);
+  ctx.lineTo(-7, -8);
+  ctx.lineTo(-7, 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#ffe9a8';
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  const perpX = -Math.sin(angle);
+  const perpY = Math.cos(angle);
+  ctx.fillText(`${dist} km`, sx + Math.cos(angle) * 88 + perpX * 10, sy + Math.sin(angle) * 88 + perpY * 10 + 4);
+  ctx.textAlign = 'left';
+}
+
 function drawHud(ctx, world) {
   // Bilah atas: judul + angka resource besar.
   ctx.fillStyle = 'rgba(3,7,18,0.88)';
@@ -290,12 +389,13 @@ function drawHud(ctx, world) {
   ctx.font = '12px system-ui, sans-serif';
   ctx.fillText('EKSPEDISI BINTANG FAJAR', 16, 48);
   const stats = [
+    ['SKOR', String(world.scoreLive), '#ffd166'],
     ['BAHAN BAKAR', `${Math.max(0, Math.round(world.fuel))}%`, world.fuel < 25 ? '#ff6b6b' : '#7ee787'],
     ['TITANIUM', String(world.titanium), '#e8e8e8'],
     ['HELIUM-3', String(world.helium), '#c4b5fd'],
-    ['SITUS', `${world.scanned.length}/6`, '#ffd166'],
+    ['SITUS', `${world.scanned.length}/6`, '#2fd4c4'],
   ];
-  let x = 330;
+  let x = 300;
   for (const [label, value, color] of stats) {
     ctx.fillStyle = '#8ea2c0';
     ctx.font = 'bold 11px system-ui, sans-serif';
@@ -303,13 +403,20 @@ function drawHud(ctx, world) {
     ctx.fillStyle = color;
     ctx.font = 'bold 26px system-ui, sans-serif';
     ctx.fillText(value, x, 50);
-    x += label === 'BAHAN BAKAR' ? 190 : 150;
+    x += label === 'BAHAN BAKAR' ? 165 : 130;
   }
-  // Bilah bahan bakar.
+  // Bilah bahan bakar + lambung (hull) bertumpuk di bawah angka bahan bakar.
+  ctx.fillStyle = '#8ea2c0';
+  ctx.font = 'bold 9px system-ui, sans-serif';
+  ctx.fillText('BB', 448, 59);
+  ctx.fillText('HL', 448, 69);
   ctx.fillStyle = '#1e293b';
-  ctx.fillRect(330, 56, 150, 5);
+  ctx.fillRect(466, 52, 110, 5);
+  ctx.fillRect(466, 62, 110, 5);
   ctx.fillStyle = world.fuel < 25 ? '#ff6b6b' : '#2fd4c4';
-  ctx.fillRect(330, 56, 150 * Math.max(0, world.fuel) / 100, 5);
+  ctx.fillRect(466, 52, 110 * Math.max(0, world.fuel) / 100, 5);
+  ctx.fillStyle = world.hull < 40 ? '#ff6b6b' : '#7ee787';
+  ctx.fillRect(466, 62, 110 * Math.max(0, world.hull) / 100, 5);
   // Misi.
   ctx.fillStyle = '#ffe9a8';
   ctx.font = 'bold 14px system-ui, sans-serif';
@@ -365,6 +472,43 @@ function drawMinimap(ctx, world) {
   ctx.fillText('● kapal   ◆ situs   ● planet', mx + 8, my + mh - 6);
 }
 
+function drawChecklist(ctx, world) {
+  const pw = 252;
+  const px = 16;
+  const py = HUD_H + 12;
+  const ph = 34 + MISSION_TARGETS.length * 24 + 26;
+  ctx.fillStyle = 'rgba(3,7,18,0.85)';
+  ctx.fillRect(px, py, pw, ph);
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(px, py, pw, ph);
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText('TARGET MISI', px + 12, py + 21);
+  ctx.font = '13px system-ui, sans-serif';
+  const active = currentTarget(world);
+  MISSION_TARGETS.forEach((id, i) => {
+    const site = SITES.find((s) => s.id === id);
+    const done = world.scanned.includes(id);
+    const isActive = active && active.site.id === id;
+    const y = py + 46 + i * 24;
+    ctx.fillStyle = done ? '#34d399' : isActive ? '#ffd166' : '#64748b';
+    ctx.fillText(done ? '✓' : isActive ? '▸' : '○', px + 12, y);
+    ctx.fillStyle = done ? '#34d399' : isActive ? '#ffe9a8' : '#8ea2c0';
+    ctx.font = isActive ? 'bold 13px system-ui, sans-serif' : '13px system-ui, sans-serif';
+    ctx.fillText(site.name, px + 32, y);
+    ctx.font = '13px system-ui, sans-serif';
+  });
+  const homeY = py + 46 + MISSION_TARGETS.length * 24;
+  const allDone = !active;
+  ctx.fillStyle = allDone ? '#ffd166' : '#64748b';
+  ctx.fillText(allDone ? '▸' : '○', px + 12, homeY);
+  ctx.fillStyle = allDone ? '#ffe9a8' : '#8ea2c0';
+  ctx.font = allDone ? 'bold 13px system-ui, sans-serif' : '13px system-ui, sans-serif';
+  ctx.fillText('Pulang ke Pangkalan Fajar', px + 32, homeY);
+  ctx.font = '13px system-ui, sans-serif';
+}
+
 function drawLog(ctx, world) {
   const lw = 330;
   const lx = VIEW_W - lw - 16;
@@ -389,10 +533,24 @@ function drawStormBanner(ctx, world) {
   if (!world.storm.active) return;
   ctx.fillStyle = 'rgba(255,80,40,0.12)';
   ctx.fillRect(0, HUD_H, VIEW_W, VIEW_H - HUD_H);
+  // Gelombang partikel surya: garis-garis oranye beterbangan memenuhi layar.
+  const wave = Math.floor(world.time * 9);
+  for (let i = 0; i < 46; i++) {
+    const seed = i * 137 + wave * 61;
+    const sx = ((seed * 7919) % 1400) - 60;
+    const sy = HUD_H + ((seed * 104729) % 620);
+    const len = 26 + (seed % 40);
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(255,190,80,0.75)' : 'rgba(255,110,50,0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + len, sy + len * 0.22);
+    ctx.stroke();
+  }
   ctx.fillStyle = '#ff8a5c';
   ctx.font = 'bold 20px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(`⚠ BADAI SURYA — ${Math.ceil(world.storm.left)} dtk — berlindung di balik planet ⚠`, VIEW_W / 2, HUD_H + 30);
+  ctx.fillText(`⚠ BADAI SURYA — ${Math.ceil(world.storm.left)} dtk — HULL ${Math.round(world.hull)}% ⚠`, VIEW_W / 2, HUD_H + 30);
   ctx.textAlign = 'left';
 }
 
@@ -427,7 +585,7 @@ function drawHint(ctx, world) {
 }
 
 function drawOverlay(ctx, world) {
-  ctx.fillStyle = 'rgba(3,7,18,0.94)';
+  ctx.fillStyle = 'rgba(3,7,18,0.97)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   ctx.textAlign = 'center';
   if (world.status === 'briefing') {
@@ -440,37 +598,57 @@ function drawOverlay(ctx, world) {
     ctx.fillStyle = '#c7d2e8';
     ctx.font = '17px system-ui, sans-serif';
     ctx.fillText('KRI Arunika menjelajahi sistem Bintang Fajar: 5 planet, sabuk asteroid,', VIEW_W / 2, 250);
-    ctx.fillText('dan sebuah stasiun karam. Pindai 4 dari 6 situs, lalu pulang sebelum', VIEW_W / 2, 276);
-    ctx.fillText('bahan bakar habis. Waspadai badai surya dan gravitasi sang bintang.', VIEW_W / 2, 302);
+    ctx.fillText('dan sebuah stasiun karam. Ikuti PANAH EMAS: scan 3 target misi berurutan', VIEW_W / 2, 276);
+    ctx.fillText('(Monolit Arunika → Reruntuhan Kirana → Stasiun Karam), tambang titanium,', VIEW_W / 2, 302);
+    ctx.fillText('lalu pulang sebelum bahan bakar habis. Waspadai badai surya.', VIEW_W / 2, 328);
     ctx.fillStyle = '#2fd4c4';
     ctx.font = 'bold 17px system-ui, sans-serif';
-    ctx.fillText('WASD / panah — terbang      Spasi — scan & mining      Mouse — menu', VIEW_W / 2, 350);
+    ctx.fillText('WASD / panah — terbang      Spasi — scan & mining      Mouse — menu', VIEW_W / 2, 372);
     ctx.fillStyle = '#ffd166';
     ctx.font = 'bold 26px system-ui, sans-serif';
     ctx.fillText('TEKAN ENTER ATAU KLIK UNTUK BERANGKAT', VIEW_W / 2, 420);
     ctx.fillStyle = '#8ea2c0';
     ctx.font = '14px system-ui, sans-serif';
-    ctx.fillText('Misi: scan 4 situs · kelola bahan bakar · hindari badai surya', VIEW_W / 2, 460);
+    ctx.fillText('Misi: 3 target berurutan · skor naik tiap aksi · hindari badai surya', VIEW_W / 2, 486);
   } else if (world.status === 'won') {
     ctx.fillStyle = '#7ee787';
     ctx.font = 'bold 48px system-ui, sans-serif';
-    ctx.fillText('MISI SELESAI!', VIEW_W / 2, 150);
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 30px system-ui, sans-serif';
-    ctx.fillText(`SKOR ${world.score}`, VIEW_W / 2, 205);
+    ctx.fillText('MISI SELESAI!', VIEW_W / 2, 140);
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 64px system-ui, sans-serif';
+    ctx.fillText(`SKOR ${world.score}`, VIEW_W / 2, 215);
     ctx.fillStyle = '#c7d2e8';
     ctx.font = '17px system-ui, sans-serif';
-    ctx.fillText(`KRI Arunika kembali ke Pangkalan Fajar dengan ${world.scanned.length} situs ter-scan,`, VIEW_W / 2, 255);
-    ctx.fillText(`${world.titanium} titanium dan ${world.helium} helium-3. Bintang Fajar kini punya peta.`, VIEW_W / 2, 281);
-    ctx.fillStyle = '#ffd166';
-    ctx.font = 'bold 16px system-ui, sans-serif';
-    ctx.fillText('PENEMUAN:', VIEW_W / 2, 330);
-    ctx.fillStyle = '#ffe9a8';
-    ctx.font = '15px system-ui, sans-serif';
-    world.log.slice(-6).forEach((line, i) => ctx.fillText(line, VIEW_W / 2, 358 + i * 24));
+    ctx.fillText('KRI Arunika kembali ke Pangkalan Fajar. Bintang Fajar kini punya peta.', VIEW_W / 2, 258);
+    // Ringkasan statistik ekspedisi.
+    const mins = Math.floor(world.time / 60);
+    const secs = Math.floor(world.time % 60);
+    const statsRows = [
+      ['Target misi ter-scan', '3 / 3'],
+      ['Total situs ter-scan', `${world.scanned.length} / 6`],
+      ['Titanium terkumpul', String(world.titanium)],
+      ['Helium-3 terkumpul', String(world.helium)],
+      ['Kristal terkumpul', String(world.crystals)],
+      ['Bahan bakar sisa', `${Math.max(0, Math.round(world.fuel))}%`],
+      ['Hull tersisa', `${Math.round(world.hull)}%`],
+      ['Waktu ekspedisi', `${mins}:${String(secs).padStart(2, '0')}`],
+    ];
+    ctx.font = '16px system-ui, sans-serif';
+    statsRows.forEach(([label, value], i) => {
+      const y = 306 + i * 27;
+      ctx.fillStyle = '#8ea2c0';
+      ctx.textAlign = 'right';
+      ctx.fillText(label, VIEW_W / 2 - 16, y);
+      ctx.fillStyle = '#ffe9a8';
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(value, VIEW_W / 2 + 16, y);
+      ctx.font = '16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+    });
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 20px system-ui, sans-serif';
-    ctx.fillText('TEKAN R UNTUK EKSPEDISI BARU', VIEW_W / 2, 540);
+    ctx.fillText('TEKAN R UNTUK EKSPEDISI BARU', VIEW_W / 2, 560);
   } else if (world.status === 'lost') {
     ctx.fillStyle = '#ff6b6b';
     ctx.font = 'bold 48px system-ui, sans-serif';
@@ -495,11 +673,14 @@ export function renderGame(ctx, world) {
   drawStation(ctx, cam);
   drawSites(ctx, cam, world);
   drawShip(ctx, cam, world);
+  drawParticlesAndPopups(ctx, cam, world);
   drawStormBanner(ctx, world);
   drawHud(ctx, world);
   drawMinimap(ctx, world);
   drawLog(ctx, world);
   if (world.status === 'play') {
+    drawChecklist(ctx, world);
+    drawTargetGuide(ctx, cam, world);
     drawMessage(ctx, world);
     drawHint(ctx, world);
   }

@@ -11,8 +11,8 @@ Entry for the [make.fun best space exploration game bounty](https://make.fun/c/b
 You fly the survey ship **KRI Arunika** through the Fajar star system — 5 planets with Nusantara names, an asteroid belt, a derelict station and the home base Pangkalan Fajar. Thrust physics with real gravity slingshots around the star and planets, solar storms, fuel management, scanning and mining.
 
 - **Fly** with WASD / arrow keys (thrust + turn), **Space** to scan sites and mine asteroids, mouse for menus.
-- **Mission:** scan at least 4 of 6 sites, then return to Pangkalan Fajar before fuel runs out.
-- **Resources:** fuel, titanium and helium-3, all shown big in the HUD, plus a discovery log, a system minimap and mission objectives.
+- **Mission:** follow the golden arrow — scan the 3 mission targets in order (Monolit Arunika → Reruntuhan Kirana → Stasiun Karam), then return to Pangkalan Fajar before fuel runs out. A HUD checklist ticks targets off one by one and the score climbs in real time with every scan and mining run.
+- **Resources:** fuel, titanium and helium-3, all shown big in the HUD, plus hull integrity, a discovery log, a system minimap and mission objectives.
 - **Dangers:** solar storms, drifting asteroids, gravity wells. Fuel empty in deep space = mission lost.
 - **Sound:** synthesized WebAudio engine hum, scan/mining beeps and storm alarm — no audio files, no network.
 
